@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Ward {{ ward_id }} Hub</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg-dark: #0f172a; --bg-glass: rgba(30, 41, 59, 0.7);
+    --border-glass: rgba(255, 255, 255, 0.1);
+    --accent: #38bdf8; --success: #10b981; --warning: #f59e0b; --danger: #ef4444;
+    --text: #f8fafc; --muted: #94a3b8;
+  }
+  body { 
+    background: radial-gradient(circle at top left, #1e1b4b, #0f172a); 
+    color: var(--text); font-family: "Outfit", sans-serif; 
+    height: 100vh; overflow: hidden; display: flex; flex-direction: column;
+  }
+  header { 
+    background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-glass); 
+    padding: 16px 32px; display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { font-size:1.5rem; font-weight:800; letter-spacing: 1px;}
+  header h1 span { color:var(--accent); text-shadow: 0 0 10px rgba(56, 189, 248, 0.4);}
+  
+  .layout { display: flex; height: calc(100vh - 70px); }
+  .col-ward { width: 340px; border-right: 1px solid var(--border-glass); overflow-y: auto; padding: 20px; background: rgba(0,0,0,0.2); }
+  .col-feed { flex: 1; padding: 20px; overflow-y: auto; }
+  
+  .patient-row { 
+    padding: 12px; border-radius: 8px; margin-bottom: 10px; cursor: pointer;
+    background: var(--bg-glass); border: 1px solid var(--border-glass); transition: 0.2s;
+  }
+  .patient-row:hover { filter: brightness(1.2); }
+  
+  .rank-badge { float:right; background: rgba(255,255,255,0.1); padding: 2px 8px; border-radius: 4px; font-size:0.8rem; font-weight:bold; }
+  .rank-high { background: rgba(239, 68, 68, 0.3); color: #fca5a5; }
+
+  /* 5-Stage Vitals Classes */
+  .stage-1 { border-left: 4px solid var(--success) !important; }
+  .stage-2 { border-left: 4px solid var(--accent) !important; }
+  .stage-3 { border-left: 4px solid var(--warning) !important; }
+  .stage-4 { border-left: 4px solid var(--danger) !important; animation: pulse-red 1.5s infinite; }
+  .stage-5 { border-left: 4px solid #000 !important; background: rgba(239, 68, 68, 0.3); color: #fff; animation: pulse-black 0.5s infinite; }
+  
+  @keyframes pulse-red { 0% {box-shadow: 0 0 0 0 rgba(239,68,68,0.4);} 70% {box-shadow: 0 0 0 10px rgba(239,68,68,0);} 100% {box-shadow: 0 0 0 0 rgba(239,68,68,0);} }
+
+  .glass-card { 
+    background: var(--bg-glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--border-glass); border-radius: 16px; 
+    padding: 24px; margin-bottom: 24px; box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+  }
+  
+  .badge { float:right; padding: 4px 12px; border-radius:20px; font-weight:800; font-size:0.8rem; letter-spacing:1px; }
+  .badge-CRITICAL { background: var(--danger); color:white; }
+  .badge-URGENT { background: var(--warning); color:#000; }
+  .badge-ROUTINE { background: var(--success); color:white; }
+  
+  .timer-badge { background: #333; color: #fff; padding: 4px 8px; border-radius: 4px; font-family: monospace; font-size:1.1rem; }
+  .timer-breach { background: var(--danger); animation: pulse-red 0.5s infinite; }
+
+  button { background: var(--accent); border: none; border-radius: 8px; color: #0f172a; cursor: pointer; font-weight: 800; padding: 10px 20px; }
+  button.danger { background: var(--danger); color: white; }
+  button.success { background: var(--success); color: white; }
+  select, input { background: rgba(0,0,0,0.2); border: 1px solid var(--border-glass); border-radius: 8px; color: var(--text); padding: 10px; font-size:1rem; outline: none; margin-right: 10px;}
+  
+  .dual-choice {
+      display: flex; gap: 15px; margin-top: 15px;
+  }
+  .choice-card {
+      flex: 1; border: 1px solid var(--border-glass); background: rgba(0,0,0,0.3); border-radius: 8px; padding: 15px; cursor: pointer;
+  }
+  .choice-card:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.1); }
+  .choice-selected { border-color: var(--accent) !important; background: rgba(56, 189, 248, 0.2) !important; }
+
+  .notif-badge {
+      background: var(--danger); color: white; padding: 2px 8px; border-radius: 12px;
+      font-size: 0.8rem; font-weight: bold; margin-left: 10px; display: inline-block;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>BIATS-II <span>Ward {{ ward_id }} Dispatch Hub</span></h1>
+</header>
+<div class="layout">
+  
+  <!-- WARD ROSTER -->
+  <div class="col-ward">
+    <h3 style="margin-bottom: 15px;">Patients (Priority Ranked)</h3>
+    {% for pt in patients %}
+      <div class="patient-row stage-1" id="pt-row-{{ pt[0] }}">
+        <div class="rank-badge {% if pt[4] >= 7 %}rank-high{% endif %}">Rank {{ pt[4] }}</div>
+        <div style="font-weight:800; color:#fff;">{{ pt[1] }} (Rm {{ pt[2] }}) <span class="notif-badge" id="badge-{{ pt[0] }}" style="display:none;">0</span></div>
+        <div style="font-size:0.85rem; color:var(--muted); margin-top:6px;">
+          ♥️ <span id="hr-{{ pt[0] }}">--</span> | 💨 <span id="spo2-{{ pt[0] }}">--</span>%
+          <span id="stage-lbl-{{ pt[0] }}" style="float:right; font-weight:bold;">Stable</span>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+  
+  <!-- LIVE FEED -->
+  <div class="col-feed">
+    <h2 style="margin-bottom: 20px;">Live Request Feed</h2>
+    <div id="requests-container"></div>
+  </div>
+
+</div>
+
+<script>
+  const socket = io();
+  const ward_id = {{ ward_id }};
+  
+  const nurses = [
+    {% for n in nurses %}
+    "{{ n }}",
+    {% endfor %}
+  ];
+
+  // 5-Stage Vitals Logic
+  function getStage(hr, spo2) {
+    if (hr === 0 || spo2 < 85) return {class: 'stage-5', lbl: 'CODE BLUE'};
+    if (hr > 130 || spo2 < 90) return {class: 'stage-4', lbl: 'CRITICAL'};
+    if (hr > 110 || spo2 < 93) return {class: 'stage-3', lbl: 'WARNING'};
+    if (hr > 90 || spo2 < 95)  return {class: 'stage-2', lbl: 'ELEVATED'};
+    return {class: 'stage-1', lbl: 'STABLE'};
+  }
+
+  socket.on('vitals_update', (data) => {
+    for(let pid in data) {
+      let row = document.getElementById('pt-row-' + pid);
+      if(!row) continue; // Patient  -  (Rm )not in this ward
+      
+      let v = data[pid];
+      document.getElementById('hr-' + pid).innerText = v.hr;
+      document.getElementById('spo2-' + pid).innerText = v.spo2;
+      
+      let stage = getStage(v.hr, v.spo2);
+      row.className = 'patient-row ' + stage.class;
+      document.getElementById('stage-lbl-' + pid).innerText = stage.lbl;
+    }
+  });
+
+  // --- SLA REQUEST FEED ---
+  const activeRequests = {};
+
+  
+  let pendingCounts = {};
+  socket.on('new_request', (data) => {
+    if(data.ward_id !== ward_id) return;
+    
+    // Update badge
+    if(!pendingCounts[data.patient_id]) pendingCounts[data.patient_id] = 0;
+    pendingCounts[data.patient_id]++;
+    let badge = document.getElementById('badge-' + data.patient_id);
+    if(badge) {
+        badge.innerText = pendingCounts[data.patient_id];
+        badge.style.display = 'inline-block';
+    }
+
+    const div = document.createElement('div');
+    div.className = `glass-card anim-enter request-card`;
+    div.style.padding = '20px';
+    div.style.marginBottom = '20px';
+    div.style.borderLeft = `5px solid ${data.triage==='CRITICAL'?'var(--danger)':data.triage==='URGENT'?'var(--warning)':'var(--success)'}`;
+    div.id = 'req-' + data.conv_id;
+    
+    // Triage weight for sorting
+    let tWeight = data.triage === 'CRITICAL' ? 4 : data.triage === 'URGENT' ? 3 : 2;
+    div.dataset.triage = tWeight;
+    div.dataset.time = Date.now();
+    
+    let selectHtml = `<select id="nurse-select-${data.conv_id}" style="margin-right:15px; width:200px;">
+      <option value="">-- Assign Nurse --</option>
+      ${nurses.map(n => `<option value="${n}">${n}</option>`).join('')}
+    </select>`;
+    
+    let outputHtml = '';
+    
+    if(data.probability < 50 && data.tertiary_rag_output) {
+        // 3 Choices
+        outputHtml = `
+            <div class="badge badge-URGENT" style="margin-right:10px;">LOW CONFIDENCE (< 50%) - SELECT 1 OF 3</div>
+            <div class="dual-choice">
+                <div class="choice-card choice-selected" id="choice1-${data.conv_id}" onclick="selectChoice(${data.conv_id}, 1, 3, '${data.rag_output}')">
+                    <div style="font-size:0.8rem; color:var(--muted)">Option 1 (${data.probability}%)</div>
+                    <div style="font-size:1.2rem; font-weight:800">${data.rag_output}</div>
+                </div>
+                <div class="choice-card" id="choice2-${data.conv_id}" onclick="selectChoice(${data.conv_id}, 2, 3, '${data.secondary_rag_output}')">
+                    <div style="font-size:0.8rem; color:var(--muted)">Option 2 (${data.secondary_probability}%)</div>
+                    <div style="font-size:1.2rem; font-weight:800">${data.secondary_rag_output}</div>
+                </div>
+                <div class="choice-card" id="choice3-${data.conv_id}" onclick="selectChoice(${data.conv_id}, 3, 3, '${data.tertiary_rag_output}')">
+                    <div style="font-size:0.8rem; color:var(--muted)">Option 3 (${data.tertiary_probability}%)</div>
+                    <div style="font-size:1.2rem; font-weight:800">${data.tertiary_rag_output}</div>
+                </div>
+            </div>
+            <input type="hidden" id="selected-intent-${data.conv_id}" value="${data.rag_output}" />
+        `;
+    } else if(data.probability < 60 && data.secondary_rag_output) {
+        // 2 Choices
+        outputHtml = `
+            <div class="badge badge-URGENT" style="margin-right:10px;">LOW CONFIDENCE (< 60%) - SELECT 1 OF 2</div>
+            <div class="dual-choice">
+                <div class="choice-card choice-selected" id="choice1-${data.conv_id}" onclick="selectChoice(${data.conv_id}, 1, 2, '${data.rag_output}')">
+                    <div style="font-size:0.8rem; color:var(--muted)">Option 1 (${data.probability}%)</div>
+                    <div style="font-size:1.2rem; font-weight:800">${data.rag_output}</div>
+                </div>
+                <div class="choice-card" id="choice2-${data.conv_id}" onclick="selectChoice(${data.conv_id}, 2, 2, '${data.secondary_rag_output}')">
+                    <div style="font-size:0.8rem; color:var(--muted)">Option 2 (${data.secondary_probability}%)</div>
+                    <div style="font-size:1.2rem; font-weight:800">${data.secondary_rag_output}</div>
+                </div>
+            </div>
+            <input type="hidden" id="selected-intent-${data.conv_id}" value="${data.rag_output}" />
+        `;
+    } else {
+        // 1 Choice
+        outputHtml = `
+            <div class="badge" style="background:rgba(255,255,255,0.1); color:#fff; margin-right:10px;">${data.probability}% MATCH</div>
+            <p style="margin: 15px 0 25px 0; font-size:1.6rem; font-weight:800; color:var(--text);">
+              AI Translation: <span style="color:var(--accent)">${data.rag_output}</span>
+            </p>
+            <input type="hidden" id="selected-intent-${data.conv_id}" value="${data.rag_output}" />
+        `;
+    }
+      
+    div.innerHTML = `
+      <div class="badge badge-${data.triage}">${data.triage}</div>
+      <div class="timer-badge" id="timer-${data.conv_id}" style="float:right; margin-right:10px;">00:00</div>
+      
+      <h3 style="margin-bottom:4px; font-size:1.4rem;">Patient ${data.patient_id} - ${data.patient_name} (Rm ${data.room_number})</h3>
+      <p style="color:var(--muted); font-size:0.9rem; margin-bottom:5px;">Message Sent: <strong>${data.created_at ? new Date(data.created_at + "Z").toLocaleTimeString() : new Date().toLocaleTimeString()}</strong></p>
+      <p style="color:var(--muted); font-size:0.9rem;">Raw Input: <span style="color:#fff; font-family:monospace; background:rgba(0,0,0,0.3); padding:2px 6px; border-radius:4px;">${data.raw_input}</span></p>
+      
+      ${outputHtml}
+      
+      <div style="margin-top:20px; display:flex; align-items:center;" id="dispatch-ui-${data.conv_id}">
+        ${selectHtml}
+        <button onclick="dispatchNurse(${data.conv_id}, ${data.patient_id})">Dispatch</button>
+      </div>
+      
+      <!-- Feedback UI (Hidden until Dispatched) -->
+      <div style="margin-top:20px; display:none; background:rgba(0,0,0,0.2); padding:15px; border-radius:8px;" id="feedback-ui-${data.conv_id}">
+        <p style="margin-bottom:10px; font-weight:bold; color:var(--accent);">Nurse Returned. Log Feedback:</p>
+        <div style="display:flex;">
+            <button class="success" onclick="logFeedback(${data.conv_id}, 'correct')" style="margin-right:10px;">✓ Confirm AI Correct</button>
+            <input type="text" id="correction-${data.conv_id}" placeholder="Type actual requested intent..." />
+            <button class="danger" onclick="logFeedback(${data.conv_id}, 'incorrect')">Heal Database</button>
+        </div>
+      </div>
+    `;
+    
+    // TRIAGE SORTING ALGORITHM
+    let container = document.getElementById('requests-container');
+    let children = Array.from(container.children).filter(c => c.classList.contains('request-card'));
+    let inserted = false;
+    
+    for(let child of children) {
+        let childWeight = parseInt(child.dataset.triage || 0);
+        if(tWeight > childWeight) {
+            container.insertBefore(div, child);
+            inserted = true;
+            break;
+        }
+    }
+    if(!inserted) container.appendChild(div);
+    
+    activeRequests[data.conv_id] = { startTime: Date.now(), el: document.getElementById('timer-'+data.conv_id) };
+  });
+
+  function selectChoice(conv_id, choiceNum, totalChoices, intent) {
+      for(let i=1; i<=totalChoices; i++) {
+          let el = document.getElementById(`choice${i}-${conv_id}`);
+          if(el) el.classList.remove('choice-selected');
+      }
+      document.getElementById(`choice${choiceNum}-${conv_id}`).classList.add('choice-selected');
+      document.getElementById(`selected-intent-${conv_id}`).value = intent;
+  }
+setInterval(() => {
+    const now = Date.now();
+    for(let id in activeRequests) {
+      let r = activeRequests[id];
+      let diff = Math.floor((now - r.startTime) / 1000);
+      let m = String(Math.floor(diff / 60)).padStart(2, '0');
+      let s = String(diff % 60).padStart(2, '0');
+      r.el.innerText = `${m}:${s}`;
+    }
+  }, 1000);
+
+  function dispatchNurse(conv_id, patient_id) {
+    let nurse = document.getElementById('nurse-select-' + conv_id).value;
+    
+    // Decrement badge
+    if(pendingCounts[patient_id] && pendingCounts[patient_id] > 0) {
+        pendingCounts[patient_id]--;
+        let badge = document.getElementById('badge-' + patient_id);
+        if(badge) {
+            badge.innerText = pendingCounts[patient_id];
+            if(pendingCounts[patient_id] === 0) badge.style.display = 'none';
+        }
+    }
+
+    if(!nurse) return alert("Select a nurse to dispatch!");
+    let intent = document.getElementById('selected-intent-' + conv_id).value;
+    
+    // Stop the SLA timer visually
+    delete activeRequests[conv_id];
+    let timerEl = document.getElementById('timer-' + conv_id);
+    timerEl.style.background = 'var(--success)';
+    
+    // Notify server of dispatch
+    socket.emit('hub_dispatch', { conv_id: conv_id, nurse_id: nurse, selected_intent: intent });
+    
+    // Update UI to Feedback mode
+    document.getElementById('dispatch-ui-' + conv_id).style.display = 'none';
+    document.getElementById('feedback-ui-' + conv_id).style.display = 'block';
+  }
+  
+  function logFeedback(conv_id, status) {
+    let intent = null;
+    let nurse = document.getElementById('nurse-select-' + conv_id).value;
+    
+    if(status === 'incorrect') {
+      intent = document.getElementById('correction-' + conv_id).value;
+      if(!intent) return alert('Please type the correct intent to heal the DB.');
+    }
+    
+    socket.emit('hub_feedback', { conv_id: conv_id, status: status, correct_intent: intent, responded_nurse_id: nurse });
+    document.getElementById('feedback-ui-' + conv_id).innerHTML = `<p style="color:var(--success); font-weight:600;">✓ Request Closed & Feedback Logged</p>`;
+  }
+  socket.on('incoming_admin_alert', (data) => {
+    // Check if alert is meant for this ward (or if it's an all-ward broadcast)
+    if(data.ward_id && String(data.ward_id) !== String(ward_id)) return;
+    if(data.targets && !data.targets.includes('ward')) return;
+    
+    const div = document.createElement('div');
+    div.className = `glass-card anim-enter`;
+    div.style.borderLeft = `4px solid var(--danger)`;
+    div.style.background = 'rgba(239, 68, 68, 0.1)';
+    div.id = 'alert-' + data.alert_id;
+    
+    div.innerHTML = `
+      <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+        <strong>🚨 ADMIN ALERT for Patient ${data.patient_id} - ${data.patient_name} (Rm ${data.room_number})</strong>
+        <span style="color:var(--muted); font-size:0.8rem">${data.timestamp}</span>
+      </div>
+      <p style="font-size:1.1rem; color:var(--text); font-weight:600; margin:10px 0;">"${data.message}"</p>
+      
+      <div style="margin-top:15px; display:flex; align-items:center;">
+        <select id="admin-nurse-select-${data.alert_id}" style="margin-right:15px; width:200px;">
+          <option value="">-- Assign Nurse --</option>
+          ${nurses.map(n => `<option value="${n}">${n}</option>`).join('')}
+        </select>
+        <button class="success" style="margin-right:10px;" onclick="ackAdminAlert('${data.alert_id}', 'Accepted', ${data.patient_id})">Accept</button>
+        <button style="background:var(--warning); margin-right:10px;" onclick="ackAdminAlert('${data.alert_id}', 'Waitlisted', ${data.patient_id})">Waitlist</button>
+        <button class="danger" onclick="ackAdminAlert('${data.alert_id}', 'Rejected', ${data.patient_id})">Reject</button>
+      </div>
+    `;
+    document.getElementById('requests-container').prepend(div);
+  });
+
+  function ackAdminAlert(alertId, status, patientId) {
+    let nurse = "";
+    if(status === 'Accepted') {
+      nurse = document.getElementById('admin-nurse-select-' + alertId).value;
+      if(!nurse) return alert("Select a nurse to dispatch!");
+    }
+    socket.emit('ward_alert_ack', { alert_id: alertId, status: status, ward_id: ward_id, nurse_id: nurse });
+    document.getElementById('alert-' + alertId).innerHTML = `<p style="color:var(--success); font-weight:600;">✓ Alert ${status} ${nurse ? '(' + nurse + ')' : ''}</p>`;
+  }
+</script>
+</body>
+</html>

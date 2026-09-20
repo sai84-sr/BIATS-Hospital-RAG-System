@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Patient {{ patient_id }} Terminal</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg-dark: #0f172a; --bg-glass: rgba(30, 41, 59, 0.7);
+    --border-glass: rgba(255, 255, 255, 0.1);
+    --accent: #38bdf8; --danger: #ef4444;
+    --text: #f8fafc; --muted: #94a3b8;
+  }
+  body { 
+    background: radial-gradient(circle at top left, #1e1b4b, #0f172a); 
+    color: var(--text); font-family: "Outfit", sans-serif; 
+    min-height: 100vh; overflow-x: hidden;
+  }
+  header { 
+    background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-glass); 
+    padding: 16px 32px; display: flex; align-items: center; justify-content: space-between;
+  }
+  header h1 { font-size:1.5rem; font-weight:800; letter-spacing: 1px;}
+  header h1 span { color:var(--accent); text-shadow: 0 0 10px rgba(56, 189, 248, 0.4);}
+  .container { max-width: 1100px; margin: 40px auto; padding: 0 20px; display: flex; gap: 20px;}
+  
+  .main-panel { flex: 1; }
+  .side-panel { width: 300px; }
+
+  .glass-card { 
+    background: var(--bg-glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--border-glass); border-radius: 16px; 
+    padding: 24px; margin-bottom: 24px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  }
+  input { 
+    background: rgba(0,0,0,0.2); border: 1px solid var(--border-glass); 
+    border-radius: 8px; color: var(--text); padding: 12px 16px; outline: none; 
+    font-size: 1.2rem; flex:1; width: 100%; margin-bottom: 15px;
+  }
+  button { 
+    background: var(--accent); border: none; border-radius: 8px; width: 100%;
+    color: #0f172a; cursor: pointer; font-weight: 800; padding: 12px 20px; font-size: 1.1rem;
+  }
+  .flex { display: flex; gap: 12px; }
+  .anim-enter { animation: slide-down 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+  @keyframes slide-down { from {opacity:0; transform:translateY(-20px);} to {opacity:1; transform:translateY(0);} }
+  .chat-bubble { max-width: 75%; padding: 12px 18px; border-radius: 16px; position: relative; margin-bottom: 2px; }
+  .chat-patient { background: rgba(56, 189, 248, 0.2); border: 1px solid var(--accent); align-self: flex-end; border-bottom-right-radius: 4px; }
+  .chat-ai { font-size: 0.85rem; color: var(--accent); align-self: flex-end; margin-bottom: 15px; padding: 0 10px; }
+  .chat-ward { background: rgba(34, 197, 94, 0.2); border: 1px solid #22c55e; align-self: flex-start; border-bottom-left-radius: 4px; color: #fff; margin-bottom:15px;}
+  .chat-admin { background: rgba(239, 68, 68, 0.2); border: 1px solid var(--danger); align-self: flex-start; border-bottom-left-radius: 4px; color: #fff; margin-bottom:15px;}
+</style>
+</head>
+<body>
+<header>
+  <div style="display: flex; align-items: center; gap: 15px;">
+    <h1>BIATS-II <span>Patient Terminal</span></h1>
+    <select onchange="window.location.href='/patient/' + this.value" style="background: rgba(255,255,255,0.1); color: white; border: 1px solid var(--border-glass); padding: 6px 12px; border-radius: 6px; font-family: 'Outfit', sans-serif; font-size: 1rem; outline: none; cursor: pointer;">
+      {% for p in all_patients %}
+        <option style="background: #0f172a; color: white;" value="{{ p.patient_id }}" {% if p.patient_id == patient_id %}selected{% endif %}>
+          Patient {{ p.patient_id }} - {{ p.name }} (Rm {{ p.room_number }})
+        </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>Assigned to: <strong>Nurse {{ assigned_nurse }}</strong></div>
+</header>
+
+<div class="container">
+  <!-- Left Side: Terminal -->
+  <div class="main-panel" style="display:flex; flex-direction:column; height: 75vh;">
+    <div class="glass-card" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:20px;" id="chat-box">
+      <div style="text-align:center; color:var(--muted); font-size:0.9rem; margin-top:10px; margin-bottom:20px;">
+        System Online. Listening for Morse Input...
+      </div>
+    </div>
+    
+    <div class="glass-card" style="display:flex; gap:15px; padding:15px; margin-bottom:0;">
+      <input type="text" id="msg-input" placeholder="Type command (e.g. pain chest)..." autocomplete="off" onkeypress="if(event.key==='Enter') sendMsg()" style="margin:0;" />
+      <button onclick="sendMsg()" style="width:180px; margin:0;">Transmit Request</button>
+    </div>
+  </div>
+  
+  <!-- Right Side: Vitals in Corner -->
+  <div class="side-panel">
+    <div class="glass-card" style="padding: 15px;">
+      <h3 style="font-size:1rem; margin-bottom:10px;">Live Telemetry</h3>
+      <canvas id="vitalsChart" height="150"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+  const socket = io();
+  const pid = {{ patient_id }};
+  
+  // Setup Chart.js with Smooth Lines (No Points)
+  const ctx = document.getElementById('vitalsChart').getContext('2d');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label: 'HR', borderColor: '#ef4444', data: [], tension: 0.4 },
+        { label: 'SpO2', borderColor: '#38bdf8', data: [], tension: 0.4 }
+      ]
+    },
+    options: {
+      responsive: true,
+      animation: false,
+      elements: { point: { radius: 0 } }, // Smooth lines, no dots
+      scales: { x: { display: false }, y: { min: 40, max: 150 } },
+      plugins: { legend: { display: true, labels: { color: '#f8fafc', boxWidth: 10 } } }
+    }
+  });
+
+  socket.on('connect', () => { 
+    socket.emit('join_patient', {patient_id: pid}); 
+  });
+  
+  socket.on('vitals_update', (data) => {
+    const myVitals = data[pid];
+    if(myVitals) {
+      if(chart.data.labels.length > 300) {
+        chart.data.labels.shift();
+        chart.data.datasets[0].data.shift();
+        chart.data.datasets[1].data.shift();
+      }
+      chart.data.labels.push('');
+      chart.data.datasets[0].data.push(myVitals.hr);
+      chart.data.datasets[1].data.push(myVitals.spo2);
+      chart.update();
+    }
+  });
+  
+
+  function scrollToBottom() {
+      const box = document.getElementById('chat-box');
+      box.scrollTop = box.scrollHeight;
+  }
+
+  socket.on('new_request', (data) => {
+    if (String(data.patient_id) === String(pid)) {
+       const div = document.createElement('div');
+       div.className = 'chat-ai anim-enter';
+       div.innerHTML = `↳ AI Output: <strong>${data.rag_output}</strong>`;
+       document.getElementById('chat-box').appendChild(div);
+       scrollToBottom();
+    }
+  });
+
+  socket.on('request_handled', (data) => {
+     if (String(data.patient_id) === String(pid)) {
+        const div = document.createElement('div');
+        div.className = 'chat-bubble chat-ward anim-enter';
+        div.innerHTML = `<div style="font-size:0.75rem; color:#22c55e; font-weight:bold; margin-bottom:2px;">WARD DISPATCH</div>✅ Assigned <strong>${data.responded_nurse_id}</strong> to your room.`;
+        document.getElementById('chat-box').appendChild(div);
+        scrollToBottom();
+     }
+  });
+
+  socket.on('incoming_admin_alert', (data) => {
+     if (String(data.patient_id) === String(pid)) {
+        if (!data.targets || data.targets.includes('patient')) {
+            const div = document.createElement('div');
+            div.className = 'chat-bubble chat-admin anim-enter';
+            div.innerHTML = `<div style="font-size:0.75rem; color:var(--danger); font-weight:bold; margin-bottom:2px;">ADMIN ALERT</div>${data.message}`;
+            document.getElementById('chat-box').appendChild(div);
+            scrollToBottom();
+        }
+     }
+  });
+
+  function sendMsg() {
+    const inp = document.getElementById('msg-input');
+    if(!inp.value) return;
+    
+    // Add patient message to chat
+    const div = document.createElement('div');
+    div.className = 'chat-bubble chat-patient anim-enter';
+    div.innerText = inp.value;
+    document.getElementById('chat-box').appendChild(div);
+    scrollToBottom();
+    
+    socket.emit('patient_message', { patient_id: pid, text: inp.value });
+    inp.value = '';
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Patient Selector Lobby</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg-dark: #0f172a; --bg-glass: rgba(30, 41, 59, 0.7);
+    --border-glass: rgba(255, 255, 255, 0.1);
+    --accent: #38bdf8;
+    --text: #f8fafc; --muted: #94a3b8;
+  }
+  body { 
+    background: radial-gradient(circle at top left, #1e1b4b, #0f172a); 
+    color: var(--text); font-family: "Outfit", sans-serif; 
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  }
+  .glass-card { 
+    background: var(--bg-glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--border-glass); border-radius: 16px; 
+    padding: 40px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    width: 400px; text-align: center;
+  }
+  h1 { font-size:2rem; font-weight:800; margin-bottom: 5px; color:var(--accent);}
+  select, button { 
+    background: rgba(0,0,0,0.2); border: 1px solid var(--border-glass); 
+    border-radius: 8px; color: var(--text); padding: 12px 16px; width: 100%; 
+    outline: none; margin-bottom: 15px; font-size: 1.1rem;
+  }
+  button { background: var(--accent); color: #0f172a; font-weight:800; border:none; cursor:pointer;}
+</style>
+</head>
+<body>
+
+<div class="glass-card">
+  <h1>BIATS-II Lobby</h1>
+  <p style="color:var(--muted); margin-bottom:30px;">Select a Patient Terminal to boot.</p>
+  
+  <select id="pid-select">
+    {% for pt in patients %}
+    <option value="{{ pt[0] }}">{{ pt[1] }} (Room {{ pt[2] }})</option>
+    {% endfor %}
+  </select>
+  <button onclick="bootTerminal()">Boot Terminal</button>
+</div>
+
+<script>
+  function bootTerminal() {
+    const pid = document.getElementById('pid-select').value;
+    window.location.href = "/patient/" + pid;
+  }
+</script>
+</body>
+</html>

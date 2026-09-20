@@ -1,0 +1,5 @@
+flask>=3.0.0
+flask-socketio>=5.3.6
+sentence-transformers>=2.2.2
+chromadb>=0.4.22
+torch>=2.0.0

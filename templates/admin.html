@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Admin God-Mode</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg-dark: #0f172a; --bg-glass: rgba(30, 41, 59, 0.7);
+    --border-glass: rgba(255, 255, 255, 0.1);
+    --accent: #38bdf8; --success: #10b981; --warning: #f59e0b; --danger: #ef4444;
+    --text: #f8fafc; --muted: #94a3b8;
+  }
+  body { 
+    background: radial-gradient(circle at top left, #1e1b4b, #0f172a); 
+    color: var(--text); font-family: "Outfit", sans-serif; 
+    height: 100vh; overflow: hidden; display: flex; flex-direction: column;
+  }
+  header { 
+    background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-glass); padding: 16px 32px;
+  }
+  header h1 { font-size:1.5rem; font-weight:800; letter-spacing: 1px;}
+  header h1 span { color:var(--accent); text-shadow: 0 0 10px rgba(56, 189, 248, 0.4);}
+  
+  .layout { display: flex; height: calc(100vh - 70px); }
+  .col-ward { width: 300px; border-right: 1px solid var(--border-glass); overflow-y: auto; padding: 20px; background: rgba(0,0,0,0.2); }
+  .col-feed { width: 380px; border-right: 1px solid var(--border-glass); padding: 20px; overflow-y: auto; }
+  .col-drill { flex: 1; padding: 20px; overflow-y: auto; }
+  
+  .patient-row { 
+    padding: 12px; border-radius: 8px; margin-bottom: 10px; cursor: pointer;
+    background: var(--bg-glass); border: 1px solid var(--border-glass); transition: 0.2s;
+  }
+  .patient-row:hover { filter: brightness(1.2); border-color: var(--accent); }
+  
+  .glass-card { 
+    background: var(--bg-glass); backdrop-filter: blur(16px);
+    border: 1px solid var(--border-glass); border-radius: 16px; 
+    padding: 24px; margin-bottom: 24px; box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+  }
+  
+  .badge { float:right; padding: 4px 12px; border-radius:20px; font-weight:800; font-size:0.8rem; letter-spacing:1px; }
+  .badge-CRITICAL { background: var(--danger); color:white; }
+  .badge-URGENT { background: var(--warning); color:#000; }
+  .badge-ROUTINE { background: var(--success); color:white; }
+  
+  .conv-row { display: flex; padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+  .conv-time { width: 120px; color: var(--muted); font-family: monospace; }
+  .conv-body { flex: 1; }
+  
+  .sla-good { color: var(--success); font-weight: 600;}
+  .sla-bad { color: var(--danger); font-weight: 600;}
+  
+  button { background: var(--danger); border: none; border-radius: 8px; color: #fff; cursor: pointer; font-weight: 800; padding: 10px 20px; width:100%;}
+  input, textarea, select { background: rgba(0,0,0,0.2); border: 1px solid var(--border-glass); border-radius: 8px; color: var(--text); padding: 12px 16px; width: 100%; outline: none; margin-bottom:10px; font-family: inherit;}
+  
+  .anim-enter { animation: slide-down 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+  @keyframes slide-down { from {opacity:0; transform:translateY(-20px);} to {opacity:1; transform:translateY(0);} }
+</style>
+</head>
+<body>
+<header>
+  <h1>BIATS-II <span>Admin</span></h1>
+</header>
+<div class="layout">
+  <!-- WARD ROSTER -->
+  <div class="col-ward">
+    <h3 style="margin-bottom: 15px;">Hospital Roster</h3>
+    {% for pt in patients %}
+    <div class="patient-row" onclick="loadPatient({{ pt[0] }}, '{{ pt[1] }}', {{ pt[3] }})">
+      <div style="float:right; font-size:0.8rem; color:var(--danger); font-weight:bold;">Rank {{ pt[4] }}</div>
+      <div style="font-weight:600;">{{ pt[1] }}</div>
+      <div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">Ward {{ pt[3] }} • Rm {{ pt[2] }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  
+  <!-- LIVE FEED -->
+  <div class="col-feed">
+    <h3 style="margin-bottom: 20px;">Global Request Feed</h3>
+    <div id="requests-container"></div>
+  </div>
+  
+  <!-- DEEP DIVE (EKG + HISTORY + BROADCASTER) -->
+  <div class="col-drill" id="drill-container" style="display:none;">
+    <h2 id="d-title" style="margin-bottom:20px;">Patient  -  (Rm )Drill Down</h2>
+    
+    <div style="display: flex; gap: 20px;">
+        <div class="glass-card" style="padding:15px; flex:2;">
+          <h3 style="font-size:1rem; margin-bottom:10px;">Live Telemetry EKG</h3>
+          <canvas id="dd-chart" height="120"></canvas>
+        </div>
+        
+        <div class="glass-card" style="padding:15px; flex:1;">
+          <h3 style="margin-bottom:10px; color:var(--danger)">Push Alert to Ward & Patient</h3>
+          <select id="admin-alert-type" style="width:100%; margin-bottom:10px; padding:8px; border-radius:6px; background:rgba(0,0,0,0.3); color:white; border:1px solid var(--border-glass);">
+            <option value="Normal Notification">Normal Notification</option>
+            <option value="Priority Alert">Priority Alert</option>
+            <option value="Code Blue">Code Blue (CRITICAL)</option>
+          </select>
+          <textarea id="admin-msg" rows="3" placeholder="Type alert message..."></textarea>
+          
+          <div style="margin: 10px 0; display:flex; gap: 15px; font-size:0.9rem;">
+            <label><input type="checkbox" id="target-ward" checked> Send to Ward Hub</label>
+            <label><input type="checkbox" id="target-patient" checked> Send to Patient Terminal</label>
+          </div>
+          
+          <button onclick="sendAdminMsg()">Push Alert</button>
+          
+          <h4 style="margin-top:20px; font-size:0.9rem; color:var(--muted); border-bottom:1px solid var(--border-glass); padding-bottom:5px;">Active Alerts Log</h4>
+          <div id="active-alerts-log" style="margin-top:10px; max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
+            <div style="color:var(--muted); font-size:0.8rem; text-align:center;">No active alerts...</div>
+          </div>
+        </div>
+    </div>
+    
+    <div class="glass-card">
+      <h3 style="margin-bottom: 15px;">Day-by-Day Response History</h3>
+      <div id="history-content"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const socket = io();
+  let activePatient = null;
+  
+  // Setup Chart.js with Smooth Lines
+  const ctx = document.getElementById('dd-chart').getContext('2d');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: { labels: [], datasets: [
+      { label: 'HR', borderColor: '#ef4444', data: [], tension: 0.4 },
+      { label: 'SpO2', borderColor: '#38bdf8', data: [], tension: 0.4 }
+    ]},
+    options: { 
+      responsive: true, 
+      animation: false, 
+      elements: { point: { radius: 0 } }, 
+      scales: { x: { display: false }, y: { min: 40, max: 150 } }, 
+      plugins: { legend: { display: true, labels: { color: '#fff' } } } 
+    }
+  });
+  
+  const patientData = {};
+  for(let i=1; i<=40; i++) { patientData[i] = { hr: [], spo2: [] }; }
+  
+  socket.on('vitals_update', (data) => {
+    for(let pid in data) {
+      patientData[pid].hr.push(data[pid].hr);
+      patientData[pid].spo2.push(data[pid].spo2);
+      if(patientData[pid].hr.length > 300) {
+        patientData[pid].hr.shift();
+        patientData[pid].spo2.shift();
+      }
+      
+      if(activePatient == pid) {
+        chart.data.labels = new Array(patientData[pid].hr.length).fill('');
+        chart.data.datasets[0].data = patientData[pid].hr;
+        chart.data.datasets[1].data = patientData[pid].spo2;
+        chart.update();
+      }
+    }
+  });
+
+  function formatTime(dateStr) {
+    if(!dateStr) return 'N/A';
+    return new Date(dateStr).toLocaleTimeString();
+  }
+  function formatDate(dateStr) {
+    if(!dateStr) return 'N/A';
+    return new Date(dateStr).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  }
+
+  let activeWard = null;
+  function loadPatient(pid, name, ward) {
+    activePatient = pid;
+    activeWard = ward;
+    document.getElementById('drill-container').style.display = 'block';
+    document.getElementById('d-title').innerText = name + ' (Ward ' + ward + ')';
+    
+    fetch('/api/conversations/' + pid)
+      .then(r => r.json())
+      .then(data => {
+        const div = document.getElementById('history-content');
+        div.innerHTML = '';
+        
+        if(data.length === 0) {
+          div.innerHTML = '<p style="color:var(--muted)">No communication history.</p>';
+          return;
+        }
+        
+        let currentDate = '';
+        data.forEach(c => {
+          let day = formatDate(c.created_at);
+          if(day !== currentDate) {
+            currentDate = day;
+            div.innerHTML += `<h4 style="margin: 20px 0 10px 0; color:var(--accent); border-bottom:1px solid var(--border-glass); padding-bottom:5px;">${currentDate}</h4>`;
+          }
+          
+          let respText = 'Pending Dispatch';
+          if(c.nurse_responded_at) {
+            let slaClass = c.response_time_sec <= 180 ? 'sla-good' : 'sla-bad';
+            let fb = c.nurse_feedback === 'incorrect' ? `<span style="color:var(--warning);">Healed DB: '${c.rag_output}' was corrected</span>` : '<span style="color:var(--success);">AI output confirmed</span>';
+            respText = `${formatTime(c.nurse_responded_at)} — ${c.responded_nurse_id} handled <span class="${slaClass}">(Took ${c.response_time_sec} sec)</span><br/><span style="font-size:0.8rem;">Feedback: ${fb}</span>`;
+          }
+          
+          div.innerHTML += `
+            <div class="conv-row">
+              <div class="conv-time">${formatTime(c.created_at)}</div>
+              <div class="conv-body">
+                <div><span style="font-family:monospace; color:var(--muted)">"${c.raw_input}"</span></div>
+                <div style="margin: 4px 0;">AI: <strong>${c.rag_output}</strong> <span style="font-size:0.8rem; background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:10px;">${c.triage}</span></div>
+                <div style="font-size:0.9rem; margin-top:8px;">${respText}</div>
+              </div>
+            </div>
+          `;
+        });
+      });
+  }
+
+  // --- LIVE FEED OBSERVER ---
+  socket.on('new_request', (data) => {
+    const div = document.createElement('div');
+    div.className = `glass-card anim-enter`;
+    div.style.padding = '15px';
+    div.style.borderLeft = `4px solid ${data.triage==='CRITICAL'?'var(--danger)':data.triage==='URGENT'?'var(--warning)':'var(--success)'}`;
+    
+    div.innerHTML = `
+      <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+        <strong>Patient ${data.patient_id} - ${data.patient_name} (Rm ${data.room_number})</strong>
+        <span class="badge badge-${data.triage}">${data.triage}</span>
+      </div>
+      <p style="color:var(--muted); font-size:0.8rem; margin-bottom:4px;">Message Sent: <strong style="color:#fff;">${data.created_at ? new Date(data.created_at + "Z").toLocaleTimeString() : new Date().toLocaleTimeString()}</strong></p>
+      <p style="color:var(--muted); font-size:0.8rem;">Routed to Ward ${data.ward_id} Hub</p>
+      <p style="font-size:1.1rem; color:var(--accent); font-weight:800; margin-top:10px;">
+        ${data.rag_output} <span style="font-size:0.8rem; background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:10px;">${data.probability}% MATCH</span>
+      </p>
+    `;
+    document.getElementById('requests-container').prepend(div);
+  });
+  
+  socket.on('incoming_admin_alert', (data) => {
+    const logContainer = document.getElementById('active-alerts-log');
+    if(logContainer.innerText.includes('No active alerts')) logContainer.innerHTML = '';
+    
+    // Only track if it was sent to the ward (since only the ward responds)
+    if(data.targets && data.targets.includes('ward')) {
+      const div = document.createElement('div');
+      div.id = 'admin-log-' + data.alert_id;
+      div.style = 'background:rgba(0,0,0,0.2); padding:10px; border-radius:6px; font-size:0.85rem; border-left:3px solid var(--accent);';
+      div.innerHTML = `
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+          <strong style="color:var(--text)">Room ${data.room_number}</strong>
+          <span style="color:var(--muted)">${data.timestamp}</span>
+        </div>
+        <div style="color:var(--muted); margin-bottom:4px;">"${data.message}"</div>
+        <div id="admin-log-status-${data.alert_id}" style="color:var(--warning); font-weight:bold;">Status: Pending...</div>
+      `;
+      logContainer.prepend(div);
+    }
+  });
+
+  socket.on('admin_alert_update', (data) => {
+    let color = data.status === 'Accepted' ? 'var(--success)' : data.status === 'Waitlisted' ? 'var(--warning)' : 'var(--danger)';
+    let statusEl = document.getElementById('admin-log-status-' + data.alert_id);
+    if(statusEl) {
+      statusEl.innerHTML = `Status: <span style="color:${color}">${data.status} ${data.nurse_id ? `(${data.nurse_id})` : ''}</span>`;
+      document.getElementById('admin-log-' + data.alert_id).style.borderLeftColor = color;
+    }
+  });
+
+  // --- BROADCASTER ---
+  function sendAdminMsg() {
+    if(!activePatient || !activeWard) return;
+    const msg = document.getElementById('admin-msg').value;
+    const alertType = document.getElementById('admin-alert-type').value;
+    
+    let targets = [];
+    if(document.getElementById('target-ward').checked) targets.push('ward');
+    if(document.getElementById('target-patient').checked) targets.push('patient');
+    
+    if(!msg || targets.length === 0) return;
+    
+    socket.emit('admin_ward_alert', { 
+        patient_id: activePatient, 
+        ward_id: activeWard, 
+        message: `[${alertType}] ${msg}`,
+        targets: targets
+    });
+    
+    document.getElementById('admin-msg').value = '';
+  }
+</script>
+</body>
+</html>
